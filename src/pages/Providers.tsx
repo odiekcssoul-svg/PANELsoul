@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react'
 import { useStore } from '@/store/useStore'
-import { Plus, Pencil, Trash2, Truck, Download } from 'lucide-react'
+import { Plus, Pencil, Trash2, Truck, Download, RefreshCw } from 'lucide-react'
 import { SearchInput } from '@/components/ui/SearchInput'
 import { Pagination } from '@/components/ui/Pagination'
 import { Modal } from '@/components/ui/Modal'
@@ -25,7 +25,7 @@ const emptyForm = {
 }
 
 export default function Providers() {
-  const { providers, addProvider, updateProvider, deleteProvider } = useStore()
+  const { providers, addProvider, updateProvider, deleteProvider, addTransaction } = useStore()
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const [modalOpen, setModalOpen] = useState(false)
@@ -39,6 +39,48 @@ export default function Providers() {
   const [newSvcName, setNewSvcName] = useState('')
   const [newSvcIcon, setNewSvcIcon] = useState(DEFAULT_CUSTOM_ICON)
   const [newSvcColor, setNewSvcColor] = useState(DEFAULT_CUSTOM_COLOR)
+
+  // ── Renovar proveedor ──────────────────────────────────────────────────────
+  const [renewTarget, setRenewTarget] = useState<Provider | null>(null)
+  const [renewAmount, setRenewAmount] = useState('')
+  const [renewDate, setRenewDate] = useState('')
+  const [renewPayMethod, setRenewPayMethod] = useState('Efectivo')
+
+  function openRenewModal(p: Provider) {
+    setRenewTarget(p)
+    setRenewAmount(String(p.price))
+    // Proponer próxima fecha: +1 mes desde hoy o desde vencimiento
+    const base = p.renewal_date && new Date(p.renewal_date) > new Date()
+      ? new Date(p.renewal_date) : new Date()
+    base.setMonth(base.getMonth() + 1)
+    setRenewDate(base.toISOString().split('T')[0])
+    setRenewPayMethod('Efectivo')
+  }
+
+  async function handleRenew() {
+    if (!renewTarget) return
+    const amount = Number(renewAmount)
+    if (!amount || amount <= 0) { toast.error('Ingresa un monto válido'); return }
+    if (!renewDate) { toast.error('Selecciona la nueva fecha de renovación'); return }
+
+    // Actualizar fecha de renovación del proveedor
+    await updateProvider(renewTarget.id, { renewal_date: renewDate })
+
+    // Registrar en contabilidad como gasto
+    await addTransaction({
+      type: 'expense',
+      category: 'provider',
+      description: `Pago proveedor ${renewTarget.name} — ${renewTarget.service}`,
+      amount,
+      date: new Date().toISOString().split('T')[0],
+      provider_id: renewTarget.id,
+      payment_method: renewPayMethod,
+      notes: `Renovado hasta ${renewDate}`,
+    })
+
+    toast.success(`Proveedor renovado hasta ${renewDate}`)
+    setRenewTarget(null)
+  }
 
   function openNewServiceModal() {
     setNewSvcName('')
@@ -162,6 +204,11 @@ export default function Providers() {
                 <button onClick={() => openEdit(p)} className="btn-secondary flex-1 justify-center text-xs py-1.5">
                   <Pencil size={13} /> Editar
                 </button>
+                <button onClick={() => openRenewModal(p)}
+                  className="p-1.5 text-gray-400 hover:text-green-400 hover:bg-green-400/10 rounded-lg transition-colors"
+                  title="Renovar proveedor">
+                  <RefreshCw size={15} />
+                </button>
                 <button onClick={() => setDeleteTarget(p)}
                   className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-colors">
                   <Trash2 size={15} />
@@ -253,6 +300,51 @@ export default function Providers() {
         confirmLabel="Eliminar"
         danger
       />
+
+      {/* Renew Modal */}
+      <Modal isOpen={!!renewTarget} onClose={() => setRenewTarget(null)}
+        title={`Renovar proveedor — ${renewTarget?.name}`} size="sm">
+        <div className="space-y-4">
+          <div>
+            <label className="label">Monto pagado ($) *</label>
+            <input
+              className="input"
+              type="number"
+              min={0}
+              value={renewAmount}
+              onChange={e => setRenewAmount(e.target.value)}
+              placeholder={String(renewTarget?.price ?? 0)}
+              autoFocus
+            />
+          </div>
+          <div>
+            <label className="label">Nueva fecha de renovación *</label>
+            <input
+              className="input"
+              type="date"
+              value={renewDate}
+              onChange={e => setRenewDate(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="label">Método de pago</label>
+            <select className="select" value={renewPayMethod}
+              onChange={e => setRenewPayMethod(e.target.value)}>
+              {['Efectivo', 'Transferencia', 'OXXO', 'Arcus', 'PayPal', 'Otro'].map(m =>
+                <option key={m} value={m}>{m}</option>
+              )}
+            </select>
+          </div>
+          <div className="flex gap-3 pt-2">
+            <button onClick={() => setRenewTarget(null)} className="btn-secondary flex-1 justify-center">
+              Cancelar
+            </button>
+            <button onClick={handleRenew} className="btn-primary flex-1 justify-center">
+              <RefreshCw size={14} /> Renovar
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       {/* New custom service modal */}
       <Modal isOpen={newSvcModal} onClose={() => setNewSvcModal(false)}
